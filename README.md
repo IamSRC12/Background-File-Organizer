@@ -27,7 +27,7 @@ Grab the latest Windows build from the [**Releases**](https://github.com/IamSRC1
 ## ✨ Features
 
 - Watches folders in real time and sorts files by extension into categories
-- Custom categories, colors and icons with a live path preview
+- Custom categories, colors and icons with a path template preview
 - Configurable folder templates, duplicate handling, filters and renaming
 - Activity log with one-click undo and CSV/JSON export
 - **Light / dark theme** (warm golden light, near-black dark)
@@ -38,6 +38,7 @@ Grab the latest Windows build from the [**Releases**](https://github.com/IamSRC1
 ```bash
 npm install
 npm start          # launch Sortify
+npm test           # run integration tests in isolated temp folders
 npm run dist       # build the Windows installer (dist/)
 ```
 
@@ -45,13 +46,20 @@ npm run dist       # build the Windows installer (dist/)
 
 ```
 Background-File-Organizer/
+├── .github/workflows/   # CI syntax checks
 ├── assets/              # app icon
-├── ui/                  # renderer (index.html, renderer.js, style.css)
+├── ui/                  # renderer (index.html, renderer.js, style.css, theme-init.js)
 ├── main.js              # Electron main process, file watcher & IPC
+├── preload.js           # context-isolated IPC bridge
 ├── settings.js          # settings persistence
+├── test-organizer.js    # integration test script
 ├── package.json
 └── README.md
 ```
+
+## 🔧 Maintenance Notes
+
+- **Electron 30 upgrade (follow-up):** `electron` is currently pinned to `^30.0.0` (EOL). Upgrading to a supported Electron major release and rebuilding the Windows release binaries is recommended before the next release.
 
 ## 📄 License
 

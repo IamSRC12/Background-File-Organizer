@@ -23,9 +23,9 @@ const defaultCategories = {
   ],
   Images: [
     '.jpg', '.jpeg', '.png', '.gif', '.svg', '.webp', '.bmp',
-    '.ico', '.tiff', '.tif', '.psd', '.ai', '.heic', '.heif',
+    '.ico', '.tiff', '.tif', '.psd', '.heic', '.heif',
     '.raw', '.cr2', '.nef', '.dng', '.arw', '.orf', '.rw2',
-    '.xcf', '.sketch', '.fig', '.avif', '.jfif'
+    '.xcf', '.fig', '.avif', '.jfif'
   ],
   Documents: [
     '.pdf', '.docx', '.doc', '.txt', '.xlsx', '.xls', '.pptx',
@@ -36,7 +36,7 @@ const defaultCategories = {
   ],
   Apks: [
     '.apk', '.exe', '.msi', '.dmg', '.pkg', '.deb', '.rpm',
-    '.bat', '.sh', '.bin', '.app', '.run', '.cmd', '.ps1',
+    '.bat', '.bin', '.app', '.run', '.cmd', '.ps1',
     '.jar', '.ipa', '.xapk', '.msix', '.appx', '.appimage'
   ],
   Archives: [
@@ -87,7 +87,10 @@ const getDefaults = () => {
     stabilityDelay: 2,                    // Stability delay in seconds before organizing
     minFileSizeKB: 0,                     // Ignore files smaller than X KB (0 = disabled)
     maxFileSizeMB: 0,                     // Ignore files larger than X MB (0 = disabled)
-    excludedExtensions: ['.part', '.crdownload', '.tmp', '.torrent', '.partial', '.!bt'],
+    excludedExtensions: [
+      '.part', '.crdownload', '.tmp', '.torrent', '.partial', '.!bt',
+      '.!qb', '.!ut', '.opdownload', '.download', '.aria2', '.filepart', '.fdmdownload'
+    ],
     excludedFilenamePatterns: ['~$*', 'temp_*', '.*'],
     cleanFileNames: false,                // Replace spaces with underscores, strip invalid characters
     lowercaseExtensions: true,            // e.g. .JPG -> .jpg
@@ -141,19 +144,17 @@ function loadSettings() {
         currentSettings.watchFolders = [defaults.watchFolders[0]];
       }
 
-      // Merge categories (keep defaults + user additions, no duplicates)
-      currentSettings.categories = {};
-      const userCategories = data.categories || {};
-      for (const [cat, defaultExts] of Object.entries(defaults.categories)) {
-        const userExts = userCategories[cat] || [];
-        currentSettings.categories[cat] = [...new Set([...defaultExts, ...userExts])];
-      }
-
-      // Include any user-added custom categories
-      for (const [cat, exts] of Object.entries(userCategories)) {
-        if (!currentSettings.categories[cat]) {
-          currentSettings.categories[cat] = exts;
+      // Preserve saved categories as-is so deleted default extensions & custom categories stay deleted
+      if (data.categories && typeof data.categories === 'object' && !Array.isArray(data.categories)) {
+        currentSettings.categories = {};
+        for (const [cat, exts] of Object.entries(data.categories)) {
+          currentSettings.categories[cat] = Array.isArray(exts) ? [...new Set(exts)] : [];
         }
+        if (!currentSettings.categories.Misc) {
+          currentSettings.categories.Misc = [];
+        }
+      } else {
+        currentSettings.categories = JSON.parse(JSON.stringify(defaults.categories));
       }
 
       // Merge category metadata
@@ -206,7 +207,7 @@ function logActivity(status, message, meta = {}) {
 
     fs.appendFileSync(logFilePath, logLine, 'utf8');
 
-    // Trim log to last 2000 lines if it grows too large
+    // Trim log to last 1500 lines if it exceeds 3000 lines
     const logContent = fs.readFileSync(logFilePath, 'utf8');
     const lines = logContent.trim().split('\n');
     if (lines.length > 3000) {

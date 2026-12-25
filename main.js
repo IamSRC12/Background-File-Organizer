@@ -10,6 +10,7 @@ let tray = null;
 let watchers = []; // Array of chokidar watchers (one per watched folder)
 let watcherActive = true;
 let isQuitting = false;
+const inFlightFiles = new Set(); // Prevent watcher + launch scan races on the same file
 
 // Command line arguments parsing
 const runHidden = process.argv.includes('--hidden');
@@ -32,8 +33,10 @@ function createSettingsWindow() {
     title: 'Sortify – Background File Organizer',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true
     },
     show: false,
     frame: true
@@ -42,7 +45,16 @@ function createSettingsWindow() {
   mainWindow.loadFile(path.join(__dirname, 'ui', 'index.html'));
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        shell.openExternal(parsed.toString());
+      } else {
+        settingsManager.logActivity('error', `Blocked external URL with unsupported protocol: ${parsed.protocol}`);
+      }
+    } catch {
+      settingsManager.logActivity('error', 'Blocked malformed external URL.');
+    }
     return { action: 'deny' };
   });
 
@@ -73,9 +85,12 @@ function createSettingsWindow() {
 
 function createTray() {
   const iconPath = path.join(__dirname, 'assets', 'icon.png');
-  const finalIconPath = fs.existsSync(iconPath) ? iconPath : path.join(__dirname, 'package.json');
+  if (!fs.existsSync(iconPath)) {
+    settingsManager.logActivity('error', `Tray icon not found at "${iconPath}". Running without system tray icon.`);
+    return;
+  }
 
-  tray = new Tray(finalIconPath);
+  tray = new Tray(iconPath);
   tray.setToolTip('Sortify – Background File Organizer');
   updateTrayMenu();
 
@@ -332,7 +347,12 @@ function computeDestination(filePath, watchRoot, settings) {
 
   // Target base root
   let targetRoot = watchRoot;
-  if (settings.targetMode === 'custom-folder' && settings.customTargetFolder && fs.existsSync(settings.customTargetFolder)) {
+  if (settings.targetMode === 'custom-folder') {
+    if (!settings.customTargetFolder || !fs.existsSync(settings.customTargetFolder)) {
+      return {
+        error: `Dedicated target folder is missing or unavailable: "${settings.customTargetFolder || '(not set)'}"`
+      };
+    }
     targetRoot = settings.customTargetFolder;
   }
 
@@ -341,7 +361,7 @@ function computeDestination(filePath, watchRoot, settings) {
   if (settings.dateSource === 'fileDate') {
     try {
       const stat = fs.statSync(filePath);
-      targetDate = stat.birthtime || stat.mtime || targetDate;
+      targetDate = (stat.birthtimeMs && stat.birthtimeMs > 0 ? stat.birthtime : stat.mtime) || targetDate;
     } catch (e) {}
   }
 
@@ -363,7 +383,7 @@ function computeDestination(filePath, watchRoot, settings) {
     case 'year-month-category':
       subDir = path.join(String(year), `${month} - ${monthName}`, category);
       break;
-    case 'custom':
+    case 'custom': {
       let custom = settings.customTemplateString || '{category}/{ext}';
       custom = custom
         .replace(/{category}/gi, category)
@@ -373,15 +393,27 @@ function computeDestination(filePath, watchRoot, settings) {
         .replace(/{month}/gi, String(month))
         .replace(/{monthname}/gi, monthName)
         .replace(/{day}/gi, String(day));
-      subDir = custom.split(/[\/\\]+/).filter(Boolean).join(path.sep);
+      const safeSegments = custom
+        .split(/[\/\\]+/)
+        .map(seg => seg.trim())
+        .filter(seg => seg && seg !== '.' && seg !== '..');
+      subDir = safeSegments.length > 0 ? safeSegments.join(path.sep) : path.join(category, extName);
       break;
+    }
     case 'standard':
     default:
       subDir = path.join(formattedDate, category, extName);
       break;
   }
 
-  const targetDir = path.join(targetRoot, subDir);
+  const resolvedTargetRoot = path.resolve(targetRoot);
+  const targetDir = path.resolve(resolvedTargetRoot, subDir);
+  const relativeCheck = path.relative(resolvedTargetRoot, targetDir);
+  if (relativeCheck.startsWith('..') || path.isAbsolute(relativeCheck)) {
+    return {
+      error: `Blocked path traversal outside target folder for template "${settings.customTemplateString || template}".`
+    };
+  }
 
   // Filename formatting
   let finalFileName = baseName;
@@ -474,14 +506,14 @@ function logToTrackerFile(fileName, category, extName, finalTargetFilePath) {
 }
 
 // ─── Safe File Move with Retry ───────────────────────────────────────────────
-async function safeMoveFile(src, dst, maxRetries = 3) {
+async function safeMoveFile(src, dst, { overwrite = false, maxRetries = 3 } = {}) {
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {
-      fs.ensureDirSync(path.dirname(dst));
-      fs.moveSync(src, dst, { overwrite: true });
+      await fs.ensureDir(path.dirname(dst));
+      await fs.move(src, dst, { overwrite });
       return true;
     } catch (err) {
-      if ((err.code === 'EBUSY' || err.code === 'EPERM') && attempt < maxRetries) {
+      if ((err.code === 'EBUSY' || err.code === 'EPERM' || err.code === 'EACCES') && attempt < maxRetries) {
         await new Promise(r => setTimeout(r, 600 * attempt));
       } else {
         throw err;
@@ -493,11 +525,15 @@ async function safeMoveFile(src, dst, maxRetries = 3) {
 
 // ─── Core File Processor ─────────────────────────────────────────────────────
 async function processFile(filePath, watchRoot) {
+  const resolvedSrc = path.resolve(filePath);
+  if (inFlightFiles.has(resolvedSrc)) return;
+  inFlightFiles.add(resolvedSrc);
+
   try {
     if (!fs.existsSync(filePath)) return;
 
     // Block files directly under drive roots
-    const parentDir = path.dirname(path.resolve(filePath));
+    const parentDir = path.dirname(resolvedSrc);
     if (isDriveOrSystemRoot(parentDir)) return;
 
     const stats = fs.statSync(filePath);
@@ -526,9 +562,12 @@ async function processFile(filePath, watchRoot) {
     if (settings.maxFileSizeMB > 0 && (stats.size / (1024 * 1024)) > settings.maxFileSizeMB) return;
 
     const computed = computeDestination(filePath, watchRoot, settings);
+    if (computed.error) {
+      settingsManager.logActivity('error', computed.error);
+      return;
+    }
 
     // Don't move a file into itself
-    const resolvedSrc = path.resolve(filePath);
     const resolvedDst = path.resolve(computed.initialTargetFilePath);
     if (resolvedSrc === resolvedDst) return;
 
@@ -540,10 +579,11 @@ async function processFile(filePath, watchRoot) {
     }
 
     const finalTargetFilePath = dupResult.targetPath;
-    const finalBaseName = path.basename(finalTargetFilePath);
 
-    // Perform the safe move with retry
-    await safeMoveFile(filePath, finalTargetFilePath);
+    // Perform the safe move respecting duplicateHandling
+    await safeMoveFile(filePath, finalTargetFilePath, {
+      overwrite: dupResult.action === 'overwrite'
+    });
 
     // Record for Undo history
     settingsManager.recordMoveForUndo({
@@ -576,6 +616,8 @@ async function processFile(filePath, watchRoot) {
   } catch (error) {
     console.error('File organization error:', error);
     settingsManager.logActivity('error', `Failed to organize "${path.basename(filePath)}": ${error.message}`);
+  } finally {
+    inFlightFiles.delete(resolvedSrc);
   }
 }
 
@@ -642,11 +684,15 @@ async function undoMoveOperation(undoId) {
       return { success: false, message: `File at "${item.destinationPath}" is no longer present.` };
     }
 
-    // Ensure original directory exists
-    fs.ensureDirSync(path.dirname(item.sourcePath));
+    if (fs.existsSync(item.sourcePath)) {
+      return { success: false, message: `A file already exists at "${item.sourcePath}". Refusing to overwrite.` };
+    }
 
-    // Move back
-    await safeMoveFile(item.destinationPath, item.sourcePath);
+    // Ensure original directory exists
+    await fs.ensureDir(path.dirname(item.sourcePath));
+
+    // Move back without overwriting
+    await safeMoveFile(item.destinationPath, item.sourcePath, { overwrite: false });
 
     settingsManager.markUndoComplete(item.id);
     settingsManager.logActivity('info', `Undone: Restored "${item.fileName}" back to "${item.sourcePath}"`);
@@ -740,6 +786,7 @@ ipcMain.handle('open-tracker-file', () => {
 
 ipcMain.handle('open-path', (event, targetPath) => {
   try {
+    if (typeof targetPath !== 'string' || !targetPath) return false;
     if (fs.existsSync(targetPath)) {
       shell.showItemInFolder(targetPath);
       return true;
@@ -747,6 +794,19 @@ ipcMain.handle('open-path', (event, targetPath) => {
       shell.openPath(path.dirname(targetPath));
       return true;
     }
+  } catch (e) {
+    return false;
+  }
+});
+
+ipcMain.handle('open-folder', async (event, folderPath) => {
+  try {
+    if (typeof folderPath !== 'string' || !folderPath) return false;
+    if (!fs.existsSync(folderPath)) return false;
+    const stat = fs.statSync(folderPath);
+    if (!stat.isDirectory()) return false;
+    await shell.openPath(folderPath);
+    return true;
   } catch (e) {
     return false;
   }

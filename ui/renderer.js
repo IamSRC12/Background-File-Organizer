@@ -1,4 +1,4 @@
-const { ipcRenderer, shell } = require('electron');
+const api = window.sortifyAPI;
 
 // ─── App State ───────────────────────────────────────────────────────────────
 let currentSettings = null;
@@ -31,6 +31,49 @@ const defaultColors = {
   Misc:      'slate-gradient'
 };
 
+const allowedIcons = new Set([
+  'fa-music', 'fa-video', 'fa-image', 'fa-file-lines', 'fa-robot',
+  'fa-file-zipper', 'fa-code', 'fa-cube', 'fa-box-open', 'fa-folder',
+  'fa-film', 'fa-book', 'fa-gamepad', 'fa-database', 'fa-camera',
+  'fa-headphones', 'fa-download'
+]);
+
+const allowedColors = new Set([
+  'primary-gradient', 'purple-gradient', 'blue-gradient', 'teal-gradient',
+  'orange-gradient', 'green-gradient', 'yellow-gradient', 'indigo-gradient',
+  'rose-gradient', 'slate-gradient'
+]);
+
+function safeIconClass(icon) {
+  return allowedIcons.has(icon) ? icon : 'fa-folder';
+}
+
+function safeColorClass(color) {
+  return allowedColors.has(color) ? color : 'slate-gradient';
+}
+
+function createIcon(classes) {
+  const icon = document.createElement('i');
+  icon.className = classes;
+  return icon;
+}
+
+function createEmptyState(iconClass, message) {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'empty-state';
+  wrapper.appendChild(createIcon(iconClass));
+  const p = document.createElement('p');
+  p.textContent = message;
+  wrapper.appendChild(p);
+  return wrapper;
+}
+
+function setButtonIconAndText(btn, iconClass, text) {
+  btn.textContent = '';
+  btn.appendChild(createIcon(iconClass));
+  btn.appendChild(document.createTextNode(' ' + text));
+}
+
 // ─── Bootstrap ───────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', async () => {
   initTheme();
@@ -40,18 +83,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   setupEventListeners();
   setupModal();
 
-  ipcRenderer.on('activity-log-update', (event, logs) => {
+  api.onActivityLogUpdate((logs) => {
     currentLogs = logs;
     renderLogs();
     updateStats();
     renderDistributionBar();
   });
 
-  ipcRenderer.on('watcher-status-changed', (event, isActive) => {
+  api.onWatcherStatusChanged((isActive) => {
     updateWatcherStatusUI(isActive);
   });
 
-  const watcherActive = await ipcRenderer.invoke('get-watcher-status');
+  const watcherActive = await api.getWatcherStatus();
   updateWatcherStatusUI(watcherActive);
 });
 
@@ -94,7 +137,7 @@ function setupTabs() {
 
 // ─── Load Settings ────────────────────────────────────────────────────────────
 async function loadSettings() {
-  currentSettings = await ipcRenderer.invoke('get-settings');
+  currentSettings = await api.getSettings();
 
   if (!Array.isArray(currentSettings.watchFolders)) {
     currentSettings.watchFolders = currentSettings.watchFolder ? [currentSettings.watchFolder] : [];
@@ -146,30 +189,52 @@ async function loadSettings() {
 function renderWatchFoldersList() {
   const container = document.getElementById('watch-folders-list');
   if (!container) return;
-  container.innerHTML = '';
+  container.textContent = '';
 
   const folders = currentSettings.watchFolders || [];
 
   if (folders.length === 0) {
-    container.innerHTML = `<div class="empty-folders-hint" style="color:var(--text-muted); padding:10px; font-size:12px;"><i class="fa-solid fa-circle-info"></i> No folders configured. Add one below.</div>`;
+    const hint = document.createElement('div');
+    hint.className = 'empty-folders-hint';
+    hint.style.cssText = 'color:var(--text-muted); padding:10px; font-size:12px;';
+    hint.appendChild(createIcon('fa-solid fa-circle-info'));
+    hint.appendChild(document.createTextNode(' No folders configured. Add one below.'));
+    container.appendChild(hint);
     return;
   }
 
   folders.forEach((folderPath, index) => {
     const item = document.createElement('div');
     item.className = 'watch-folder-item';
-    item.innerHTML = `
-      <div class="folder-item-icon">
-        <i class="fa-solid fa-folder-open"></i>
-      </div>
-      <div class="folder-item-path" title="${folderPath}">${folderPath}</div>
-      <button class="folder-item-remove" onclick="openFolderInExplorer('${folderPath.replace(/\\/g, '\\\\')}')" title="Browse in Explorer" style="color:var(--accent-cyan); margin-right:4px;">
-        <i class="fa-regular fa-folder-open"></i>
-      </button>
-      <button class="folder-item-remove" onclick="removeWatchFolder(${index})" title="Remove this folder">
-        <i class="fa-solid fa-xmark"></i>
-      </button>
-    `;
+
+    const iconWrap = document.createElement('div');
+    iconWrap.className = 'folder-item-icon';
+    iconWrap.appendChild(createIcon('fa-solid fa-folder-open'));
+    item.appendChild(iconWrap);
+
+    const pathDiv = document.createElement('div');
+    pathDiv.className = 'folder-item-path';
+    pathDiv.title = folderPath;
+    pathDiv.textContent = folderPath;
+    item.appendChild(pathDiv);
+
+    const openBtn = document.createElement('button');
+    openBtn.className = 'folder-item-remove';
+    openBtn.type = 'button';
+    openBtn.title = 'Browse in Explorer';
+    openBtn.style.cssText = 'color:var(--accent-cyan); margin-right:4px;';
+    openBtn.appendChild(createIcon('fa-regular fa-folder-open'));
+    openBtn.addEventListener('click', () => openFolderInExplorer(folderPath));
+    item.appendChild(openBtn);
+
+    const removeBtn = document.createElement('button');
+    removeBtn.className = 'folder-item-remove';
+    removeBtn.type = 'button';
+    removeBtn.title = 'Remove this folder';
+    removeBtn.appendChild(createIcon('fa-solid fa-xmark'));
+    removeBtn.addEventListener('click', () => removeWatchFolder(index));
+    item.appendChild(removeBtn);
+
     container.appendChild(item);
   });
 }
@@ -188,95 +253,150 @@ function updateDashboardFolders() {
   }
 }
 
-window.removeWatchFolder = (index) => {
+function removeWatchFolder(index) {
   if (!currentSettings) return;
   currentSettings.watchFolders.splice(index, 1);
   renderWatchFoldersList();
   updateDashboardFolders();
   updateStats();
   saveSettingsSilently();
-};
+}
 
-window.openFolderInExplorer = (folderPath) => {
-  shell.openPath(folderPath).catch(err => alert('Could not open folder: ' + err.message));
-};
+async function openFolderInExplorer(folderPath) {
+  const ok = await api.openFolder(folderPath);
+  if (!ok) {
+    alert('Could not open folder.');
+  }
+}
 
 // ─── Category Cards & Rules ──────────────────────────────────────────────────
 function renderCategoryCards() {
   const container = document.getElementById('category-cards-container');
   if (!container) return;
-  container.innerHTML = '';
+  container.textContent = '';
 
   const categories = currentSettings.categories || {};
   const metadata = currentSettings.categoryMetadata || {};
 
   Object.keys(categories).forEach(category => {
-    const extensions = categories[category] || [];
+    const extensions = Array.isArray(categories[category]) ? categories[category] : [];
     const meta = metadata[category] || {};
-    const iconClass = meta.icon || defaultIcons[category] || 'fa-folder';
-    const colorClass = meta.color || defaultColors[category] || 'slate-gradient';
+    const iconClass = safeIconClass(meta.icon || defaultIcons[category] || 'fa-folder');
+    const colorClass = safeColorClass(meta.color || defaultColors[category] || 'slate-gradient');
     const isMisc = category === 'Misc';
     const isCustom = meta.custom === true;
 
     const card = document.createElement('div');
     card.className = 'category-card';
 
-    let cardHtml = `
-      <div class="category-card-header">
-        <div class="category-title">
-          <div class="category-badge-icon ${colorClass}">
-            <i class="fa-solid ${iconClass}"></i>
-          </div>
-          <h3>${category}</h3>
-        </div>
-        <div class="category-card-actions">
-          <span class="ext-count-badge">${extensions.length} types</span>
-          ${isCustom ? `
-            <button class="btn-card-icon" onclick="deleteCategory('${category}')" title="Delete custom category">
-              <i class="fa-solid fa-trash-can"></i>
-            </button>
-          ` : ''}
-        </div>
-      </div>
+    const header = document.createElement('div');
+    header.className = 'category-card-header';
 
-      <div class="category-card-path">
-        <label>Organization Path</label>
-        <div class="path-preview">
-          <code>${getPreviewPathTemplate(category)}</code>
-        </div>
-      </div>
-    `;
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'category-title';
 
-    if (!isMisc) {
-      cardHtml += `
-        <div class="category-card-tags">
-          <label>File Extensions</label>
-          <div class="tags-wrapper" id="tags-wrapper-${category}">
-            ${extensions.map(ext => `
-              <span class="tag">
-                ${ext} <i class="fa-solid fa-xmark" onclick="removeExtension('${category}', '${ext}')"></i>
-              </span>
-            `).join('')}
+    const badgeIcon = document.createElement('div');
+    badgeIcon.className = `category-badge-icon ${colorClass}`;
+    badgeIcon.appendChild(createIcon(`fa-solid ${iconClass}`));
+    titleWrap.appendChild(badgeIcon);
 
-            <div class="add-tag-group">
-              <input type="text" class="input-add-tag" id="input-add-${category}" placeholder="e.g. .ts" onkeydown="handleTagInputKeydown(event, '${category}')">
-              <button class="btn-add-tag" onclick="addExtension('${category}')">
-                <i class="fa-solid fa-plus"></i>
-              </button>
-            </div>
-          </div>
-        </div>
-      `;
-    } else {
-      cardHtml += `
-        <div class="category-card-tags">
-          <label>Default Route</label>
-          <p style="font-size:11.5px; color:var(--text-muted); line-height:1.4;">Catches all unrecognized file types and extensions not mapped above.</p>
-        </div>
-      `;
+    const h3 = document.createElement('h3');
+    h3.textContent = category;
+    titleWrap.appendChild(h3);
+    header.appendChild(titleWrap);
+
+    const actions = document.createElement('div');
+    actions.className = 'category-card-actions';
+
+    const countBadge = document.createElement('span');
+    countBadge.className = 'ext-count-badge';
+    countBadge.textContent = `${extensions.length} types`;
+    actions.appendChild(countBadge);
+
+    if (isCustom) {
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn-card-icon';
+      delBtn.type = 'button';
+      delBtn.title = 'Delete custom category';
+      delBtn.appendChild(createIcon('fa-solid fa-trash-can'));
+      delBtn.addEventListener('click', () => deleteCategory(category));
+      actions.appendChild(delBtn);
     }
 
-    card.innerHTML = cardHtml;
+    header.appendChild(actions);
+    card.appendChild(header);
+
+    const pathSection = document.createElement('div');
+    pathSection.className = 'category-card-path';
+    const pathLabel = document.createElement('label');
+    pathLabel.textContent = 'Organization Path';
+    pathSection.appendChild(pathLabel);
+
+    const preview = document.createElement('div');
+    preview.className = 'path-preview';
+    const code = document.createElement('code');
+    code.textContent = getPreviewPathTemplate(category);
+    preview.appendChild(code);
+    pathSection.appendChild(preview);
+    card.appendChild(pathSection);
+
+    const tagsSection = document.createElement('div');
+    tagsSection.className = 'category-card-tags';
+
+    if (!isMisc) {
+      const tagsLabel = document.createElement('label');
+      tagsLabel.textContent = 'File Extensions';
+      tagsSection.appendChild(tagsLabel);
+
+      const tagsWrapper = document.createElement('div');
+      tagsWrapper.className = 'tags-wrapper';
+
+      extensions.forEach(ext => {
+        const tag = document.createElement('span');
+        tag.className = 'tag';
+        tag.appendChild(document.createTextNode(`${ext} `));
+        const removeIcon = createIcon('fa-solid fa-xmark');
+        removeIcon.addEventListener('click', () => removeExtension(category, ext));
+        tag.appendChild(removeIcon);
+        tagsWrapper.appendChild(tag);
+      });
+
+      const addGroup = document.createElement('div');
+      addGroup.className = 'add-tag-group';
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'input-add-tag';
+      input.placeholder = 'e.g. .ts';
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          addExtension(category, input);
+        }
+      });
+      addGroup.appendChild(input);
+
+      const addBtn = document.createElement('button');
+      addBtn.className = 'btn-add-tag';
+      addBtn.type = 'button';
+      addBtn.appendChild(createIcon('fa-solid fa-plus'));
+      addBtn.addEventListener('click', () => addExtension(category, input));
+      addGroup.appendChild(addBtn);
+
+      tagsWrapper.appendChild(addGroup);
+      tagsSection.appendChild(tagsWrapper);
+    } else {
+      const defaultLabel = document.createElement('label');
+      defaultLabel.textContent = 'Default Route';
+      tagsSection.appendChild(defaultLabel);
+
+      const p = document.createElement('p');
+      p.style.cssText = 'font-size:11.5px; color:var(--text-muted); line-height:1.4;';
+      p.textContent = 'Catches all unrecognized file types and extensions not mapped above.';
+      tagsSection.appendChild(p);
+    }
+
+    card.appendChild(tagsSection);
     container.appendChild(card);
   });
 }
@@ -294,7 +414,7 @@ function getPreviewPathTemplate(category) {
   }
 }
 
-window.removeExtension = (category, ext) => {
+function removeExtension(category, ext) {
   if (!currentSettings) return;
   const index = currentSettings.categories[category].indexOf(ext);
   if (index > -1) {
@@ -303,11 +423,10 @@ window.removeExtension = (category, ext) => {
     updateStats();
     saveSettingsSilently();
   }
-};
+}
 
-window.addExtension = (category) => {
-  if (!currentSettings) return;
-  const input = document.getElementById(`input-add-${category}`);
+function addExtension(category, input) {
+  if (!currentSettings || !input) return;
   let ext = input.value.trim().toLowerCase();
   if (!ext) return;
   if (!ext.startsWith('.')) ext = '.' + ext;
@@ -328,23 +447,16 @@ window.addExtension = (category) => {
   renderCategoryCards();
   updateStats();
   saveSettingsSilently();
-};
+}
 
-window.handleTagInputKeydown = (event, category) => {
-  if (event.key === 'Enter') {
-    event.preventDefault();
-    window.addExtension(category);
-  }
-};
-
-window.deleteCategory = (category) => {
+function deleteCategory(category) {
   if (!currentSettings || !confirm(`Delete custom category "${category}"?`)) return;
   delete currentSettings.categories[category];
   delete currentSettings.categoryMetadata[category];
   renderCategoryCards();
   updateStats();
   saveSettingsSilently();
-};
+}
 
 // ─── Modal for New Category ──────────────────────────────────────────────────
 let selectedModalIcon = 'fa-folder';
@@ -375,7 +487,7 @@ function setupModal() {
     opt.addEventListener('click', () => {
       document.querySelectorAll('#modal-icon-picker .icon-option').forEach(o => o.classList.remove('selected'));
       opt.classList.add('selected');
-      selectedModalIcon = opt.getAttribute('data-icon');
+      selectedModalIcon = safeIconClass(opt.getAttribute('data-icon'));
     });
   });
 
@@ -384,7 +496,7 @@ function setupModal() {
     opt.addEventListener('click', () => {
       document.querySelectorAll('#modal-color-picker .color-option').forEach(o => o.classList.remove('selected'));
       opt.classList.add('selected');
-      selectedModalColor = opt.getAttribute('data-color');
+      selectedModalColor = safeColorClass(opt.getAttribute('data-color'));
     });
   });
 
@@ -399,7 +511,7 @@ function setupModal() {
       return;
     }
 
-    if (currentSettings.categories[catName]) {
+    if (Object.prototype.hasOwnProperty.call(currentSettings.categories, catName)) {
       alert(`Category "${catName}" already exists.`);
       return;
     }
@@ -426,7 +538,7 @@ function setupModal() {
 
 // ─── Settings & Customization Save ───────────────────────────────────────────
 async function saveSettingsSilently() {
-  await ipcRenderer.invoke('save-settings', currentSettings);
+  await api.saveSettings(currentSettings);
 }
 
 async function saveGeneralSettings() {
@@ -473,24 +585,25 @@ async function saveCustomizationSettings() {
 }
 
 async function flashButtonSuccess(btn, message) {
-  const originalHtml = btn.innerHTML;
-  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
+  const originalNodes = Array.from(btn.childNodes).map(n => n.cloneNode(true));
+  setButtonIconAndText(btn, 'fa-solid fa-spinner fa-spin', 'Saving...');
   btn.disabled = true;
 
-  const success = await ipcRenderer.invoke('save-settings', currentSettings);
+  const success = await api.saveSettings(currentSettings);
 
   setTimeout(() => {
     btn.disabled = false;
     if (success) {
-      btn.innerHTML = `<i class="fa-solid fa-check"></i> ${message}`;
-      btn.style.background = 'var(--teal-gradient)';
+      setButtonIconAndText(btn, 'fa-solid fa-check', message);
+      btn.style.background = 'var(--color-success)';
       updateDashboardFolders();
     } else {
-      btn.innerHTML = '<i class="fa-solid fa-xmark"></i> Save Failed';
+      setButtonIconAndText(btn, 'fa-solid fa-xmark', 'Save Failed');
       btn.style.background = 'var(--color-error)';
     }
     setTimeout(() => {
-      btn.innerHTML = originalHtml;
+      btn.textContent = '';
+      originalNodes.forEach(n => btn.appendChild(n));
       btn.style.background = '';
     }, 2000);
   }, 400);
@@ -508,7 +621,7 @@ function renderDistributionBar() {
 
   // Count success logs by category
   const counts = {};
-  Object.keys(categories).forEach(c => counts[c] = 0);
+  Object.keys(categories).forEach(c => { counts[c] = 0; });
   let totalOrganized = 0;
 
   currentLogs.forEach(l => {
@@ -521,20 +634,40 @@ function renderDistributionBar() {
 
   if (totalLabel) totalLabel.textContent = `${totalOrganized} files organized`;
 
-  barTrack.innerHTML = '';
-  legendGrid.innerHTML = '';
+  barTrack.textContent = '';
+  legendGrid.textContent = '';
 
   const catNames = Object.keys(counts);
 
+  const appendLegendItem = (color, cat, count, pct) => {
+    const leg = document.createElement('div');
+    leg.className = 'dist-legend-item';
+
+    const dot = document.createElement('span');
+    dot.className = `dist-legend-dot ${color}`;
+    leg.appendChild(dot);
+
+    leg.appendChild(document.createTextNode(` ${cat}: `));
+
+    const countSpan = document.createElement('span');
+    countSpan.className = 'dist-legend-count';
+    countSpan.textContent = `${count} (${pct}%)`;
+    leg.appendChild(countSpan);
+
+    legendGrid.appendChild(leg);
+  };
+
   if (totalOrganized === 0) {
-    barTrack.innerHTML = `<div class="dist-bar-segment slate-gradient" style="width:100%; opacity:0.3;"></div>`;
+    const emptySeg = document.createElement('div');
+    emptySeg.className = 'dist-bar-segment slate-gradient';
+    emptySeg.style.width = '100%';
+    emptySeg.style.opacity = '0.3';
+    barTrack.appendChild(emptySeg);
+
     catNames.slice(0, 6).forEach(cat => {
       const meta = metadata[cat] || {};
-      const color = meta.color || defaultColors[cat] || 'slate-gradient';
-      const item = document.createElement('div');
-      item.className = 'dist-legend-item';
-      item.innerHTML = `<span class="dist-legend-dot ${color}"></span> ${cat}: <span class="dist-legend-count">0 (0%)</span>`;
-      legendGrid.appendChild(item);
+      const color = safeColorClass(meta.color || defaultColors[cat] || 'slate-gradient');
+      appendLegendItem(color, cat, 0, 0);
     });
     return;
   }
@@ -544,7 +677,7 @@ function renderDistributionBar() {
     if (count > 0 || catNames.length <= 6) {
       const pct = Math.round((count / totalOrganized) * 100);
       const meta = metadata[cat] || {};
-      const color = meta.color || defaultColors[cat] || 'slate-gradient';
+      const color = safeColorClass(meta.color || defaultColors[cat] || 'slate-gradient');
 
       if (count > 0) {
         const seg = document.createElement('div');
@@ -554,18 +687,20 @@ function renderDistributionBar() {
         barTrack.appendChild(seg);
       }
 
-      const leg = document.createElement('div');
-      leg.className = 'dist-legend-item';
-      leg.innerHTML = `<span class="dist-legend-dot ${color}"></span> ${cat}: <span class="dist-legend-count">${count} (${pct}%)</span>`;
-      legendGrid.appendChild(leg);
+      appendLegendItem(color, cat, count, pct);
     }
   });
 }
 
 // ─── Logs & Undo ─────────────────────────────────────────────────────────────
 async function loadLogs() {
-  currentLogs = await ipcRenderer.invoke('get-logs');
+  currentLogs = await api.getLogs();
   renderLogs();
+}
+
+function normalizeStatus(status) {
+  if (status === 'success' || status === 'info' || status === 'error') return status;
+  return 'info';
 }
 
 function renderLogs() {
@@ -578,88 +713,120 @@ function renderLogs() {
     return true;
   });
 
-  tableBody.innerHTML = '';
+  tableBody.textContent = '';
   if (filteredLogs.length === 0) {
-    tableBody.innerHTML = `
-      <tr class="empty-row">
-        <td colspan="4">
-          <div class="empty-state">
-            <i class="fa-solid fa-clipboard-list"></i>
-            <p>No matching logs found.</p>
-          </div>
-        </td>
-      </tr>
-    `;
+    const emptyRow = document.createElement('tr');
+    emptyRow.className = 'empty-row';
+    const td = document.createElement('td');
+    td.colSpan = 4;
+    td.appendChild(createEmptyState('fa-solid fa-clipboard-list', 'No matching logs found.'));
+    emptyRow.appendChild(td);
+    tableBody.appendChild(emptyRow);
   } else {
     filteredLogs.forEach(log => {
+      const status = normalizeStatus(log.status);
       const row = document.createElement('tr');
-      const canOpen = log.destination || log.source;
-      row.innerHTML = `
-        <td class="timestamp-col">${formatLogTime(log.timestamp)}</td>
-        <td>
-          <span class="log-status-badge ${log.status}">
-            ${log.status === 'success' ? '<i class="fa-solid fa-circle-check"></i>' : ''}
-            ${log.status === 'info'    ? '<i class="fa-solid fa-circle-info"></i>'  : ''}
-            ${log.status === 'error'   ? '<i class="fa-solid fa-circle-exclamation"></i>' : ''}
-            ${log.status}
-          </span>
-        </td>
-        <td>${log.message}</td>
-        <td style="text-align:right;">
-          <div class="log-row-actions" style="justify-content:flex-end;">
-            ${canOpen ? `
-              <button class="btn-table-action" onclick="openPathInFolder('${(log.destination || log.source).replace(/\\/g, '\\\\')}')" title="Open containing folder">
-                <i class="fa-regular fa-folder-open"></i>
-              </button>
-            ` : ''}
-            ${log.status === 'success' && log.destination ? `
-              <button class="btn-table-action" onclick="undoSpecificMove('${(log.destination).replace(/\\/g, '\\\\')}')" title="Undo this file move" style="color:var(--accent-cyan);">
-                <i class="fa-solid fa-rotate-left"></i>
-              </button>
-            ` : ''}
-          </div>
-        </td>
-      `;
+
+      const timeTd = document.createElement('td');
+      timeTd.className = 'timestamp-col';
+      timeTd.textContent = formatLogTime(log.timestamp);
+      row.appendChild(timeTd);
+
+      const statusTd = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className = `log-status-badge ${status}`;
+      const badgeIcon = status === 'success'
+        ? 'fa-solid fa-circle-check'
+        : status === 'error'
+          ? 'fa-solid fa-circle-exclamation'
+          : 'fa-solid fa-circle-info';
+      badge.appendChild(createIcon(badgeIcon));
+      badge.appendChild(document.createTextNode(' ' + status));
+      statusTd.appendChild(badge);
+      row.appendChild(statusTd);
+
+      const msgTd = document.createElement('td');
+      msgTd.textContent = log.message || '';
+      row.appendChild(msgTd);
+
+      const actionTd = document.createElement('td');
+      actionTd.style.textAlign = 'right';
+      const actionWrap = document.createElement('div');
+      actionWrap.className = 'log-row-actions';
+      actionWrap.style.justifyContent = 'flex-end';
+
+      const targetPath = log.destination || log.source;
+      if (targetPath) {
+        const openBtn = document.createElement('button');
+        openBtn.className = 'btn-table-action';
+        openBtn.type = 'button';
+        openBtn.title = 'Open containing folder';
+        openBtn.appendChild(createIcon('fa-regular fa-folder-open'));
+        openBtn.addEventListener('click', () => openPathInFolder(targetPath));
+        actionWrap.appendChild(openBtn);
+      }
+
+      if (status === 'success' && log.destination) {
+        const undoBtn = document.createElement('button');
+        undoBtn.className = 'btn-table-action';
+        undoBtn.type = 'button';
+        undoBtn.title = 'Undo this file move';
+        undoBtn.style.color = 'var(--accent-cyan)';
+        undoBtn.appendChild(createIcon('fa-solid fa-rotate-left'));
+        undoBtn.addEventListener('click', () => undoSpecificMove(log.destination));
+        actionWrap.appendChild(undoBtn);
+      }
+
+      actionTd.appendChild(actionWrap);
+      row.appendChild(actionTd);
       tableBody.appendChild(row);
     });
   }
 
   // Dashboard live panel – last 5
-  recentLogsContainer.innerHTML = '';
+  recentLogsContainer.textContent = '';
   const recentLogs = currentLogs.filter(l => l.status === 'success' || l.status === 'error').slice(0, 5);
 
   if (recentLogs.length === 0) {
-    recentLogsContainer.innerHTML = `
-      <div class="empty-state">
-        <i class="fa-solid fa-magnifying-glass"></i>
-        <p>No recent file operations yet.</p>
-      </div>
-    `;
+    recentLogsContainer.appendChild(createEmptyState('fa-solid fa-magnifying-glass', 'No recent file operations yet.'));
   } else {
     recentLogs.forEach(log => {
+      const status = normalizeStatus(log.status);
       const logDiv = document.createElement('div');
       logDiv.className = 'live-log-item';
-      logDiv.innerHTML = `
-        <span class="live-log-dot ${log.status}"></span>
-        <div class="live-log-content">
-          <p class="live-log-msg">${log.message}</p>
-          <span class="live-log-time">${formatLogTime(log.timestamp, true)}</span>
-        </div>
-      `;
+
+      const dot = document.createElement('span');
+      dot.className = `live-log-dot ${status}`;
+      logDiv.appendChild(dot);
+
+      const content = document.createElement('div');
+      content.className = 'live-log-content';
+
+      const msg = document.createElement('p');
+      msg.className = 'live-log-msg';
+      msg.textContent = log.message || '';
+      content.appendChild(msg);
+
+      const time = document.createElement('span');
+      time.className = 'live-log-time';
+      time.textContent = formatLogTime(log.timestamp, true);
+      content.appendChild(time);
+
+      logDiv.appendChild(content);
       recentLogsContainer.appendChild(logDiv);
     });
   }
 }
 
-window.openPathInFolder = (targetPath) => {
-  ipcRenderer.invoke('open-path', targetPath);
-};
+function openPathInFolder(targetPath) {
+  api.openPath(targetPath);
+}
 
-window.undoSpecificMove = async (dstPath) => {
-  const history = await ipcRenderer.invoke('get-undo-history');
+async function undoSpecificMove(dstPath) {
+  const history = await api.getUndoHistory();
   const match = history.find(h => h.destinationPath === dstPath && !h.undone);
   if (match) {
-    const res = await ipcRenderer.invoke('undo-move', match.id);
+    const res = await api.undoMove(match.id);
     if (res.success) {
       alert(`Restored "${res.fileName}" back to original location.`);
     } else {
@@ -668,7 +835,7 @@ window.undoSpecificMove = async (dstPath) => {
   } else {
     alert('No active undo record found for this file.');
   }
-};
+}
 
 function formatLogTime(isoString, timeOnly = false) {
   try {
@@ -678,7 +845,7 @@ function formatLogTime(isoString, timeOnly = false) {
     const dateParts = date.toLocaleDateString([], { month: 'short', day: '2-digit' });
     return `${dateParts} ${timeParts}`;
   } catch {
-    return isoString;
+    return String(isoString || '');
   }
 }
 
@@ -692,7 +859,7 @@ function updateStats() {
     const catKeys = Object.keys(currentSettings.categories);
     document.getElementById('stat-categories-count').textContent = catKeys.length;
     let totalExts = 0;
-    catKeys.forEach(k => totalExts += (currentSettings.categories[k] || []).length);
+    catKeys.forEach(k => { totalExts += (currentSettings.categories[k] || []).length; });
     document.getElementById('stat-exts-count').textContent = `${totalExts} total extensions`;
   }
 
@@ -715,12 +882,12 @@ function updateWatcherStatusUI(isActive) {
   if (isActive) {
     statusDot.className = 'status-dot online';
     statusText.textContent = 'Organizer Active';
-    toggleBtn.innerHTML = '<i class="fa-solid fa-pause"></i> Pause Service';
+    setButtonIconAndText(toggleBtn, 'fa-solid fa-pause', 'Pause Service');
     toggleBtn.className = 'status-toggle-btn btn-secondary';
   } else {
     statusDot.className = 'status-dot offline';
     statusText.textContent = 'Organizer Paused';
-    toggleBtn.innerHTML = '<i class="fa-solid fa-play"></i> Resume Service';
+    setButtonIconAndText(toggleBtn, 'fa-solid fa-play', 'Resume Service');
     toggleBtn.className = 'status-toggle-btn btn-primary';
   }
 }
@@ -732,7 +899,7 @@ function setupEventListeners() {
     const defaultPath = (currentSettings.watchFolders && currentSettings.watchFolders.length > 0)
       ? currentSettings.watchFolders[currentSettings.watchFolders.length - 1]
       : null;
-    const selectedPath = await ipcRenderer.invoke('select-folder', defaultPath);
+    const selectedPath = await api.selectFolder(defaultPath);
     if (selectedPath) {
       if (!currentSettings.watchFolders) currentSettings.watchFolders = [];
       if (currentSettings.watchFolders.includes(selectedPath)) {
@@ -749,7 +916,7 @@ function setupEventListeners() {
 
   // Dedicated Target Folder select
   document.getElementById('btn-select-target-folder').addEventListener('click', async () => {
-    const selectedPath = await ipcRenderer.invoke('select-folder');
+    const selectedPath = await api.selectFolder();
     if (selectedPath) {
       document.getElementById('input-custom-target-path').value = selectedPath;
       currentSettings.customTargetFolder = selectedPath;
@@ -777,7 +944,7 @@ function setupEventListeners() {
   // Clear Logs
   document.getElementById('btn-clear-logs').addEventListener('click', async () => {
     if (confirm('Clear all activity logs?')) {
-      const success = await ipcRenderer.invoke('clear-logs');
+      const success = await api.clearLogs();
       if (success) {
         currentLogs = [];
         renderLogs();
@@ -789,31 +956,34 @@ function setupEventListeners() {
 
   // Export CSV
   document.getElementById('btn-export-csv').addEventListener('click', async () => {
-    await ipcRenderer.invoke('export-logs', 'csv');
+    await api.exportLogs('csv');
   });
 
   // Export JSON
   document.getElementById('btn-export-json').addEventListener('click', async () => {
-    await ipcRenderer.invoke('export-logs', 'json');
+    await api.exportLogs('json');
   });
 
   // Toggle Service
   document.getElementById('btn-toggle-service').addEventListener('click', async () => {
-    const isActive = await ipcRenderer.invoke('toggle-watcher');
+    const isActive = await api.toggleWatcher();
     updateWatcherStatusUI(isActive);
   });
 
   // Manual Scan
   const triggerManualScan = async (btnId) => {
     const btn = document.getElementById(btnId);
-    const originalHtml = btn.innerHTML;
-    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Organizing...';
+    const originalNodes = Array.from(btn.childNodes).map(n => n.cloneNode(true));
+    setButtonIconAndText(btn, 'fa-solid fa-spinner fa-spin', 'Organizing...');
     btn.disabled = true;
-    await ipcRenderer.invoke('trigger-manual-scan');
+    await api.triggerManualScan();
     setTimeout(() => {
       btn.disabled = false;
-      btn.innerHTML = '<i class="fa-solid fa-check"></i> Complete!';
-      setTimeout(() => { btn.innerHTML = originalHtml; }, 2000);
+      setButtonIconAndText(btn, 'fa-solid fa-check', 'Complete!');
+      setTimeout(() => {
+        btn.textContent = '';
+        originalNodes.forEach(n => btn.appendChild(n));
+      }, 2000);
     }, 1000);
   };
 
@@ -822,9 +992,7 @@ function setupEventListeners() {
 
   // Undo Last Move on Dashboard
   document.getElementById('btn-undo-last-dash').addEventListener('click', async () => {
-    const btn = document.getElementById('btn-undo-last-dash');
-    const origHtml = btn.innerHTML;
-    const res = await ipcRenderer.invoke('undo-move');
+    const res = await api.undoMove();
     if (res.success) {
       alert(`Restored "${res.fileName}" back to original location.`);
       renderLogs();
@@ -835,10 +1003,11 @@ function setupEventListeners() {
   });
 
   // Open watch folder
-  document.getElementById('btn-open-watch-folder').addEventListener('click', () => {
+  document.getElementById('btn-open-watch-folder').addEventListener('click', async () => {
     const folders = currentSettings && currentSettings.watchFolders;
     if (folders && folders.length > 0) {
-      shell.openPath(folders[0]).catch(err => alert('Could not open folder: ' + err.message));
+      const ok = await api.openFolder(folders[0]);
+      if (!ok) alert('Could not open folder.');
     } else {
       alert('No folder configured.');
     }
@@ -846,7 +1015,7 @@ function setupEventListeners() {
 
   // Open tracker text file
   document.getElementById('btn-open-tracker').addEventListener('click', async () => {
-    await ipcRenderer.invoke('open-tracker-file');
+    await api.openTrackerFile();
   });
 
   // Logs search

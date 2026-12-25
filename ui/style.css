@@ -1309,6 +1309,11 @@ input:checked + .slider:before {
 .log-status-badge.info    { background: rgba(94, 106, 210, 0.16); color: #9aa4ec; }
 .log-status-badge.error   { background: rgba(229, 72, 77, 0.14);  color: var(--color-error); }
 
+[data-theme="light"] .log-status-badge.info {
+  background: rgba(184, 134, 11, 0.14);
+  color: #7a5800;
+}
+
 .log-row-actions {
   display: flex;
   gap: 6px;
