@@ -11,6 +11,11 @@
   <a href="#-getting-started">🚀 Getting Started</a> · <a href="#-project-structure">📁 Structure</a> · <a href="#-license">📄 License</a>
 </p>
 
+
+## Preview
+
+![Sortify — Background File Organizer UI](assets/preview.png)
+
 ---
 
 ## Overview
