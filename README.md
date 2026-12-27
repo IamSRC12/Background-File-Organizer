@@ -68,8 +68,7 @@ Background-File-Organizer/
 
 ## 📄 License
 
-© 2026 Shlok Chandak ([@IamSRC12](https://github.com/IamSRC12)). All rights reserved.
-This repository is public for portfolio and reference purposes.
+Released under the [MIT License](LICENSE). © 2026 SRC ([@IamSRC12](https://github.com/IamSRC12)).
 
 ---
 
