@@ -12,9 +12,13 @@
 </p>
 
 
-## Preview
+## Screenshots
 
-![Sortify — Background File Organizer UI](assets/preview.png)
+![Sortify — Dashboard](assets/preview.png)
+
+| Organizing Options | Settings |
+| :---: | :---: |
+| ![Sortify Organizing Options](assets/preview-options.png) | ![Sortify Settings](assets/preview-settings.png) |
 
 ---
 
