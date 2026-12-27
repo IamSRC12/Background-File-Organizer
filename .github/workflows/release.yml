@@ -46,7 +46,7 @@ jobs:
         run: npm test
 
       - name: Build Windows NSIS & Portable executables
-        run: npm run dist
+        run: npm run dist -- --publish never
 
       - name: List built release artifacts
         shell: pwsh
