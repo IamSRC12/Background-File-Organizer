@@ -8,4 +8,8 @@ dist/
 venv/
 __pycache__/
 *.pyc
+*.log
+code.txt
+CODE.TXT
+AGENT.md
 
