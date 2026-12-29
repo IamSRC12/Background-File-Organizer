@@ -1,4 +1,4 @@
-# Background-File-Organizer
+# Background File Organizer (Sortify)
 
 <p align="center">
   <img alt="Electron" src="https://img.shields.io/badge/Electron-47848F?style=flat-square&logo=electron&logoColor=white" />
